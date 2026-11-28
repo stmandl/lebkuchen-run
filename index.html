@@ -5,10 +5,18 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="description" content="Sled down a snowy Christmas market hill, dodge the stalls and collect Lebkuchen hearts.">
 <title>Lebkuchen Run</title>
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Lilita+One&family=Nunito:wght@500;700;800&display=swap">
+<link rel="preload" href="fonts/lilita-one-latin.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="fonts/nunito-latin-var.woff2" as="font" type="font/woff2" crossorigin>
 <style>
+/* Fonts are self-hosted (SIL Open Font License, see fonts/OFL-*.txt); no requests go to Google. */
+@font-face {
+  font-family: "Lilita One"; font-style: normal; font-weight: 400; font-display: swap;
+  src: url("fonts/lilita-one-latin.woff2") format("woff2");
+}
+@font-face {
+  font-family: "Nunito"; font-style: normal; font-weight: 200 1000; font-display: swap;
+  src: url("fonts/nunito-latin-var.woff2") format("woff2");
+}
 /* Layout: one full-bleed canvas slope at night; HUD pinned to the corners, a single centered card for title / pause / game over. Single dark look by choice. */
 :root {
   color-scheme: dark;
