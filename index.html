@@ -303,9 +303,22 @@ function spawnRow(y) {
 let actx = null, soundOn = true;
 try { soundOn = localStorage.getItem('lebkuchen-run-sound') !== 'off'; } catch (e) {}
 function ensureAudio() {
+  // iOS: play as media so the ring/silent switch and "ambient" routing don't mute it
+  try { if (navigator.audioSession) navigator.audioSession.type = 'playback'; } catch (e) {}
   if (!actx) { try { actx = new (window.AudioContext || window.webkitAudioContext)(); } catch (e) { actx = null; } }
-  if (actx && actx.state === 'suspended') actx.resume().catch(() => {});
+  if (!actx) return;
+  // iOS unlock: a silent sound started inside the tap itself
+  try {
+    const src = actx.createBufferSource();
+    src.buffer = actx.createBuffer(1, 1, 22050);
+    src.connect(actx.destination); src.start(0);
+  } catch (e) {}
+  if (actx.state !== 'running') actx.resume().catch(() => {});
 }
+// iOS can suspend or "interrupt" audio (calls, Control Center, app switch); wake it on the next touch
+const wakeAudio = () => { if (actx && actx.state !== 'running') actx.resume().catch(() => {}); };
+addEventListener('touchend', wakeAudio, { passive: true });
+addEventListener('pointerdown', wakeAudio, { passive: true });
 function bell(f, vol = .11) {
   if (!soundOn || !actx) return;
   const t = actx.currentTime;
@@ -378,7 +391,8 @@ function jingle(t, vol) {
   src.connect(f).connect(g).connect(mBus); src.start(t);
 }
 function scheduleMusic() {
-  if (!actx || !mBus) return;
+  if (!actx || !mBus || actx.state !== 'running') return;
+  if (mNext < actx.currentTime - .1) mNext = actx.currentTime + .05;   // fell behind: resync, don't burst
   while (mNext < actx.currentTime + .15) {
     const spb = 60 / (128 + 36 * difficulty());   // tempo rises with your speed
     const step = mStep % SONG.len, t = mNext;
@@ -398,12 +412,16 @@ function scheduleMusic() {
 }
 function musicStart(fromTop) {
   if (!musicOn || !actx) return;
-  musicBus();
   if (fromTop) mStep = 0;
-  mNext = actx.currentTime + .06;
-  clearInterval(mTimer);
-  mTimer = setInterval(scheduleMusic, 25);
-  scheduleMusic();
+  const go = () => {
+    if (!musicOn || state !== 'play') return;
+    musicBus();
+    mNext = actx.currentTime + .06;
+    clearInterval(mTimer);
+    mTimer = setInterval(scheduleMusic, 25);
+    scheduleMusic();
+  };
+  if (actx.state === 'running') go(); else actx.resume().then(go, go);
 }
 function musicStop() { clearInterval(mTimer); mTimer = null; }
 
