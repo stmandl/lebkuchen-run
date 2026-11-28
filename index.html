@@ -59,6 +59,7 @@ canvas { position: fixed; inset: 0; width: 100%; height: 100%; display: block; }
   border: 1px solid color-mix(in srgb, var(--frost) 25%, transparent);
   color: var(--snow); font: 800 13px var(--body);
 }
+.iconbtn.off { opacity: .5; text-decoration: line-through; }
 .iconbtn:focus-visible, .cta:focus-visible { outline: 3px solid var(--lamp); outline-offset: 2px; }
 
 .layer {
@@ -116,7 +117,8 @@ kbd { font: 800 12px var(--body); background: var(--night-2); border: 1px solid 
     <div class="stat shield" id="hudShield" hidden><span class="k">Glühwein</span><span class="v">Shield</span></div>
   </div>
   <div class="btns">
-    <button class="iconbtn" id="soundBtn" type="button" aria-label="Sound on">♪</button>
+    <button class="iconbtn" id="musicBtn" type="button" aria-label="Music on">♫</button>
+    <button class="iconbtn" id="soundBtn" type="button" aria-label="Sound effects on">FX</button>
     <button class="iconbtn" id="pauseBtn" type="button" aria-label="Pause">II</button>
   </div>
 </div>
@@ -328,6 +330,83 @@ function thud() {
 }
 const SCALE = [784, 880, 1047, 1175, 1319, 1568];
 
+// ---------- music: "Jingle Bells" (James Lord Pierpont, 1857, public domain) ----------
+const VERSE = [[55,1],[64,1],[62,1],[60,1], [55,3],[55,.5],[55,.5], [55,1],[64,1],[62,1],[60,1], [57,4],
+  [57,1],[65,1],[64,1],[62,1], [59,4], [67,1],[67,1],[65,1],[62,1], [64,4],
+  [55,1],[64,1],[62,1],[60,1], [55,4], [55,1],[64,1],[62,1],[60,1], [57,3],[57,1],
+  [57,1],[65,1],[64,1],[62,1], [67,1],[67,1],[67,1],[67,1], [69,1],[67,1],[65,1],[62,1], [60,4]];
+const CHORUS = [[64,1],[64,1],[64,2], [64,1],[64,1],[64,2], [64,1],[67,1],[60,1.5],[62,.5], [64,4],
+  [65,1],[65,1],[65,1.5],[65,.5], [65,1],[64,1],[64,1],[64,.5],[64,.5], [64,1],[62,1],[62,1],[64,1], [62,2],[67,2],
+  [64,1],[64,1],[64,2], [64,1],[64,1],[64,2], [64,1],[67,1],[60,1.5],[62,.5], [64,4],
+  [65,1],[65,1],[65,1.5],[65,.5], [65,1],[64,1],[64,1],[64,.5],[64,.5], [67,1],[67,1],[65,1],[62,1], [60,4]];
+const CHORDS = 'CCCFFGGC' + 'CCCFFGGC' + 'CCCCFCDG' + 'CCCCFCGC';
+const ROOT = { C: [48, 55], F: [41, 48], G: [43, 50], D: [38, 45] };
+const SONG = (() => {
+  const steps = new Map(); let b = 0;
+  for (const [n, d] of [...VERSE, ...CHORUS]) { steps.set(Math.round(b * 2), [n, d]); b += d; }
+  return { steps, len: Math.round(b * 2) };
+})();
+let musicOn = true, mTimer = null, mStep = 0, mNext = 0, mBus = null, noiseBuf = null;
+try { musicOn = localStorage.getItem('lebkuchen-run-music') !== 'off'; } catch (e) {}
+const mtof = m => 440 * Math.pow(2, (m - 69) / 12);
+function musicBus() {
+  if (mBus || !actx) return mBus;
+  const out = actx.createGain(); out.gain.value = .5;
+  const lp = actx.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 5200;
+  const dl = actx.createDelay(1); dl.delayTime.value = .27;
+  const fb = actx.createGain(); fb.gain.value = .28;
+  const wet = actx.createGain(); wet.gain.value = .3;
+  out.connect(lp).connect(actx.destination);
+  out.connect(dl); dl.connect(fb).connect(dl); dl.connect(wet).connect(lp);
+  noiseBuf = actx.createBuffer(1, Math.floor(actx.sampleRate * .08), actx.sampleRate);
+  const d = noiseBuf.getChannelData(0);
+  for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
+  return (mBus = out);
+}
+function tone(m, t, len, type, vol) {
+  const o = actx.createOscillator(), g = actx.createGain();
+  o.type = type; o.frequency.value = mtof(m);
+  g.gain.setValueAtTime(0.0001, t);
+  g.gain.exponentialRampToValueAtTime(vol, t + .01);
+  g.gain.exponentialRampToValueAtTime(0.0001, t + len);
+  o.connect(g).connect(mBus); o.start(t); o.stop(t + len + .05);
+}
+function jingle(t, vol) {
+  const src = actx.createBufferSource(), f = actx.createBiquadFilter(), g = actx.createGain();
+  src.buffer = noiseBuf; f.type = 'highpass'; f.frequency.value = 7000;
+  g.gain.setValueAtTime(vol, t); g.gain.exponentialRampToValueAtTime(0.0001, t + .07);
+  src.connect(f).connect(g).connect(mBus); src.start(t);
+}
+function scheduleMusic() {
+  if (!actx || !mBus) return;
+  while (mNext < actx.currentTime + .15) {
+    const spb = 60 / (128 + 36 * difficulty());   // tempo rises with your speed
+    const step = mStep % SONG.len, t = mNext;
+    const mel = SONG.steps.get(step);
+    if (mel) {
+      const len = Math.min(mel[1] * spb * .95, 1.1) + .1;
+      tone(mel[0] + 12, t, len, 'triangle', .16);
+      tone(mel[0] + 24, t, len * .5, 'sine', .035);
+    }
+    if (step % 2 === 0) {
+      const beat = (step / 2) % 4, [r, f] = ROOT[CHORDS[Math.floor(step / 8)]];
+      tone(beat % 2 ? f : r, t, spb * .85, 'triangle', .15);
+    }
+    jingle(t, step % 2 ? .05 : .022);
+    mStep++; mNext += spb / 2;
+  }
+}
+function musicStart(fromTop) {
+  if (!musicOn || !actx) return;
+  musicBus();
+  if (fromTop) mStep = 0;
+  mNext = actx.currentTime + .06;
+  clearInterval(mTimer);
+  mTimer = setInterval(scheduleMusic, 25);
+  scheduleMusic();
+}
+function musicStop() { clearInterval(mTimer); mTimer = null; }
+
 // ---------- particles ----------
 function puff(x, y, n, spread, color = 'rgba(245,250,255,') {
   for (let i = 0; i < n; i++) {
@@ -434,7 +513,7 @@ function collide() {
 }
 
 function crash(o) {
-  state = 'crash'; crashT = 0; thud();
+  state = 'crash'; crashT = 0; thud(); musicStop();
   puff(player.x, dist, 40, 200);
   const kmh = Math.round(speed * 0.085);
   crashCause = o.t === 'stall' ? `You slid into the ${o.name.charAt(0) + o.name.slice(1).toLowerCase()} stall at ${kmh} km/h.`
@@ -745,6 +824,7 @@ function start() {
   state = 'play';
   $('titleLayer').hidden = true; $('overLayer').hidden = true; $('pauseLayer').hidden = true;
   bell(1047, .08);
+  musicStart(true);
 }
 function showOver() {
   state = 'over';
@@ -761,15 +841,26 @@ function showOver() {
   $('againBtn').focus({ preventScroll: true });
 }
 function setPaused(on) {
-  if (on && state === 'play') { state = 'paused'; $('pauseLayer').hidden = false; $('resumeBtn').focus({ preventScroll: true }); }
-  else if (!on && state === 'paused') { state = 'play'; $('pauseLayer').hidden = true; keys.clear(); }
+  if (on && state === 'play') { state = 'paused'; musicStop(); $('pauseLayer').hidden = false; $('resumeBtn').focus({ preventScroll: true }); }
+  else if (!on && state === 'paused') { state = 'play'; $('pauseLayer').hidden = true; keys.clear(); ensureAudio(); musicStart(false); }
 }
 function updateSoundBtn() {
   const b = $('soundBtn');
-  b.textContent = soundOn ? '♪' : '–';
-  b.setAttribute('aria-label', soundOn ? 'Sound on' : 'Sound off');
-  b.title = soundOn ? 'Mute sound' : 'Turn sound on';
+  b.classList.toggle('off', !soundOn);
+  b.setAttribute('aria-label', soundOn ? 'Sound effects on' : 'Sound effects off');
+  b.title = soundOn ? 'Mute sound effects' : 'Turn sound effects on';
 }
+function updateMusicBtn() {
+  const b = $('musicBtn');
+  b.classList.toggle('off', !musicOn);
+  b.setAttribute('aria-label', musicOn ? 'Music on' : 'Music off');
+  b.title = musicOn ? 'Mute music' : 'Turn music on';
+}
+$('musicBtn').addEventListener('click', () => {
+  musicOn = !musicOn; ensureAudio(); updateMusicBtn();
+  try { localStorage.setItem('lebkuchen-run-music', musicOn ? 'on' : 'off'); } catch (e) {}
+  if (musicOn && state === 'play') musicStart(false); else musicStop();
+});
 
 $('startBtn').addEventListener('click', start);
 $('againBtn').addEventListener('click', start);
@@ -831,7 +922,7 @@ function boot(data) {
   player = freshPlayer();
   nextRow = H * 0.5;
   $('titleBest').textContent = bestText();
-  updateSoundBtn();
+  updateSoundBtn(); updateMusicBtn();
   requestAnimationFrame(t => { last = t; frame(t); });
 }
 window.claude?.hot?.snapshot?.(() => ({ best }));
